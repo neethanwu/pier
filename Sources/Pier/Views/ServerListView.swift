@@ -7,6 +7,8 @@ struct ServerListView: View {
     @State private var refreshAngle: Double = 0
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var isFooterHovering = false
+    @State private var serverListHeight: CGFloat = 0
+    @State private var rowHeights: [Int: CGFloat] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,6 +21,13 @@ struct ServerListView: View {
             }
 
             footer
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: monitor.servers.isEmpty) { _, isEmpty in
+            if isEmpty {
+                serverListHeight = 0
+                rowHeights = [:]
+            }
         }
     }
 
@@ -67,10 +76,38 @@ struct ServerListView: View {
 
     // MARK: - Server List
 
+    private let maxVisibleRows = 5
+
+    private var maxListHeight: CGFloat {
+        let limit = min(monitor.servers.count, maxVisibleRows)
+        guard limit > 0 else { return 0 }
+        let heights = (0..<limit).compactMap { rowHeights[$0] }
+        guard heights.count == limit else { return serverListHeight }
+        return heights.reduce(0, +)
+    }
+
     private var serverList: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(monitor.servers.enumerated()), id: \.element.id) { index, server in
+            serverRows
+                .background(
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: ServerListHeightKey.self,
+                            value: geometry.size.height
+                        )
+                    }
+                )
+        }
+        .frame(height: min(serverListHeight, maxListHeight))
+        .onPreferenceChange(ServerListHeightKey.self) { height in
+            serverListHeight = height
+        }
+    }
+
+    private var serverRows: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(monitor.servers.enumerated()), id: \.element.id) { index, server in
+                VStack(spacing: 0) {
                     if index > 0 {
                         Divider()
                             .opacity(0.04)
@@ -85,15 +122,25 @@ struct ServerListView: View {
                             }
                         }
                     )
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .top).combined(with: .opacity),
-                        removal: .opacity
-                    ))
                 }
+                .background(
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: ServerRowHeightKey.self,
+                            value: [index: geometry.size.height]
+                        )
+                    }
+                )
+                .transition(.asymmetric(
+                    insertion: .move(edge: .top).combined(with: .opacity),
+                    removal: .opacity
+                ))
             }
-            .animation(.spring(response: 0.35), value: monitor.servers.count)
         }
-        .frame(maxHeight: 380)
+        .animation(.spring(response: 0.35), value: monitor.servers.count)
+        .onPreferenceChange(ServerRowHeightKey.self) { heights in
+            rowHeights = heights
+        }
     }
 
     // MARK: - Footer
@@ -149,6 +196,24 @@ struct ServerListView: View {
         .overlay(alignment: .top) {
             Divider().opacity(0.04)
         }
+    }
+}
+
+// MARK: - List Height Preference
+
+private struct ServerListHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ServerRowHeightKey: PreferenceKey {
+    static let defaultValue: [Int: CGFloat] = [:]
+
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
